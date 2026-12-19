@@ -1,21 +1,41 @@
+import os
+from pathlib import Path
+from dotenv import load_dotenv
 from fastapi import FastAPI,HTTPException #FastAPI is a class that allows us to create a web application using Python.
 import psycopg2 #psycopg2 is a library that allows us to connect to a PostgreSQL database using Python. 
 from pydantic import BaseModel #BaseModel is a class that allows us to create data models that can be used to validate the data passed in the body of the request.
+from fastapi.middleware.cors import CORSMiddleware
 
+
+load_dotenv()
 app = FastAPI() #We create an instance of the FastAPI class, which will be our web application.
 
-connection = psycopg2.connect(
-    host='localhost',      #host is the address of the database server. In this case, it is running on the same machine as the web application, so we use "localhost".
-    port='5432',           #port is the port number that the database server is listening on. The default port for PostgreSQL is 5432.
-    database='postgres',   #database is the name of the database we want to connect to. In this case, it is called "postgres".
-    user='postgres',       #user is the username we want to use to connect to the database. In this case, it is "postgres".
-    password='vatsa'       #password is the password for the user we are using to connect to the database. In this case, it is "vatsa".
+# Add the CORSMiddleware to the FastAPI application
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # Allows specific origins defined in the list above
+    allow_credentials=False,  # Allows cookies, authorization headers, or TLS client certificates
+    allow_methods=["*"],  # Allows all HTTP methods (GET, POST, PUT, DELETE, etc.)
+    allow_headers=["*"],  # Allows all headers (Authorization, Content-Type, etc.)
 )
 
+# connection = psycopg2.connect(
+#     host='localhost',      #host is the address of the database server. In this case, it is running on the same machine as the web application, so we use "localhost".
+#     port='5432',           #port is the port number that the database server is listening on. The default port for PostgreSQL is 5432.
+#     database='postgres',   #database is the name of the database we want to connect to. In this case, it is called "postgres".
+#     user='postgres',       #user is the username we want to use to connect to the database. In this case, it is "postgres".
+#     password='vatsa'       #password is the password for the user we are using to connect to the database. In this case, it is "vatsa".
+# )
+
+connection = psycopg2.connect(os.getenv("DATABASE_URL"))
+
+connection.autocommit = True
+
+
 class Student(BaseModel): #We create a class called Student that inherits from the BaseModel class. This class will be used to validate the data passed in the body of the request.
-    id:int
-    name:str
-    course:str  
+    id:int = None # here we use None as default value because when we create a new student record, we do not want to pass the id in the body of the request. The id will be generated automatically by the database. so we use None as default value.
+    name:str = None
+    course:str = None 
     # this is known as class based validation. we can use this class to validate the data passed in the body of the request. we can also use this class to create a new student record in the database.
 
 #Get All Students
@@ -95,6 +115,9 @@ def update_student_record(id: int, student: Student): # here id is the path para
     try:
         cursor = connection.cursor()
         cursor.execute('UPDATE students SET id = %s, name = %s, course = %s WHERE id = %s', (student.id, student.name, student.course, id)) # here we pass only id because it is a path parameter 
+        if(cursor.rowcount == 0): # here we check if the rowcount is 0, it means that the record with the given id does not exist in the database. so we raise a HTTPException with status code 404 and a message that the id does not exist.
+            connection.rollback()
+            raise HTTPException(status_code=404, detail='ID does not exist')
         connection.commit()
         cursor.close()
         
@@ -103,3 +126,37 @@ def update_student_record(id: int, student: Student): # here id is the path para
     except psycopg2.IntegrityError:
         connection.rollback()
         raise HTTPException(status_code=400, detail='New Id already exists')
+    
+# PATCH method is used to update a specific field of an existing student record
+@app.patch('/students/{id}')
+
+def partial_update(id: int, student: Student):
+    cursor = connection.cursor()
+    if(student.id != None): # here we check if the id is not None, it means that the id is passed in the body of the request. so we update the id of the student record with the given id. if the id is None, it means that the id is not passed in the body of the request. so we do not update the id of the student record.
+        cursor.execute('UPDATE students SET id = %s WHERE id = %s', (student.id, id))
+    if(student.name != None):
+        cursor.execute('UPDATE students SET name = %s WHERE id = %s', (student.name, id))
+    if(student.course != None):
+        cursor.execute('UPDATE students SET course = %s WHERE id = %s', (student.course, id))
+        
+    if(cursor.rowcount == 0): # here we check if the rowcount is 0, it means that the record with the given id does not exist in the database. so we raise a HTTPException with status code 404 and a message that the id does not exist.
+        connection.rollback()
+        raise HTTPException(status_code=404, detail='ID does not exist')    
+    connection.commit()
+    cursor.close()
+    
+    raise HTTPException(status_code=200, detail='Record Partially updated')
+ 
+
+# Delete student record
+@app.delete('/students/{id}') # here DELETE method is used to delete an existing student record
+def delete_student_record(id: int):
+    cursor = connection.cursor()
+    cursor.execute('DELETE FROM students WHERE id = %s', (id,))
+    if(cursor.rowcount == 0): # here we check if the rowcount is 0, it means that the record with the given id does not exist in the database. so we raise a HTTPException with status code 404 and a message that the id does not exist.
+        connection.rollback()
+        raise HTTPException(status_code=404, detail='ID does not exist')
+    connection.commit()
+    cursor.close()
+    
+    raise HTTPException(status_code=200, detail='Student record deleted successfully')
